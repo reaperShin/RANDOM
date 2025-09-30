@@ -1,0 +1,120 @@
+name: Resume Ranking CI/CD Workflow
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize]
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+jobs:
+  test:
+    name: Run Database & Login Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1️⃣ Checkout code
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      # 2️⃣ Setup Node.js
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v3
+        with:
+          node-version: 20
+          cache: "npm"
+
+      # 3️⃣ Install dependencies
+      - name: Install dependencies
+        run: npm ci
+
+      # 4️⃣ Create test environment file
+      - name: Create .env.test
+        run: |
+          echo "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> .env.test
+          echo "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" >> .env.test
+          echo "NEXT_PUBLIC_SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> .env.test
+          echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" >> .env.test
+          echo "RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}" >> .env.test
+
+      # 5️⃣ Cache Next.js build for faster CI runs
+      - name: Cache Next.js build
+        uses: actions/cache@v3
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-
+
+      # 6️⃣ Run Database Connection Tests
+      - name: Run Database Connection Tests
+        env:
+          NODE_ENV: test
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: npm test -- __tests__/dbconnection
+        continue-on-error: false
+
+      # 7️⃣ Run Login Tests
+      - name: Run Login Tests
+        env:
+          NODE_ENV: test
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: npm test -- __tests__/log-in
+        continue-on-error: false
+
+      # 8️⃣ Run All Tests with Coverage
+      - name: Run All Tests with Coverage
+        env:
+          NODE_ENV: test
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: npm run test:ci
+
+      # 9️⃣ Upload Coverage Report
+      - name: Upload Coverage to Codecov
+        uses: codecov/codecov-action@v3
+        with:
+          files: ./coverage/lcov.info
+          flags: unittests
+          name: codecov-umbrella
+          fail_ci_if_error: false
+
+      # 🔟 Test Results Summary
+      - name: Test Results Summary
+        if: always()
+        run: |
+          echo "## Test Results Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ ${{ job.status }} == 'success' ]; then
+            echo "✅ All tests passed successfully!" >> $GITHUB_STEP_SUMMARY
+            echo "- Database connection test: PASSED" >> $GITHUB_STEP_SUMMARY
+            echo "- Login authentication test: PASSED" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ Some tests failed. Please check the logs above." >> $GITHUB_STEP_SUMMARY
+          fi
+
+      # 1️⃣1️⃣ Notify on Failure
+      - name: Notify on Test Failure
+        if: failure()
+        run: |
+          echo "::error::Tests failed! Check the workflow logs for details."
+          echo "## ❌ Test Failure Alert" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "One or more tests have failed. Please review:" >> $GITHUB_STEP_SUMMARY
+          echo "1. Database connection issues" >> $GITHUB_STEP_SUMMARY
+          echo "2. Login authentication problems" >> $GITHUB_STEP_SUMMARY
+          echo "3. Environment variable configuration" >> $GITHUB_STEP_SUMMARY
+
+      # 1️⃣2️⃣ Notify on Success
+      - name: Notify on Test Success
+        if: success()
+        run: |
+          echo "::notice::All tests passed successfully!"
+          echo "## ✅ All Tests Passed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Great job! All authentication and database tests are working correctly." >> $GITHUB_STEP_SUMMARY
